@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>dpi-lint</ToolCommandName>
+    <PackageId>dpi-lint</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>furkiak</Authors>
+    <Description>Finds high-DPI bugs in WPF and WinForms code before your users at 150-250% scale do: windows that can't fit on screen, blurry system-DPI apps, phantom caption buttons, physical pixels mixed with DIPs.</Description>
+    <PackageTags>wpf;winforms;dpi;high-dpi;lint;analyzer;sarif;windows</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/furkiak/dpi-lint</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/furkiak/dpi-lint</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <InternalsVisibleTo Include="DpiLint.Tests" />
+  </ItemGroup>
+
+</Project>

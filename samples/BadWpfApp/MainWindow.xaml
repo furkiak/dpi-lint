@@ -1,0 +1,9 @@
+<Window x:Class="BadWpfApp.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Settings" Width="1200" Height="800" MinWidth="900" MinHeight="600">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0" GlassFrameThickness="-1"/>
+    </WindowChrome.WindowChrome>
+    <Grid/>
+</Window>

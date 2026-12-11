@@ -1,0 +1,54 @@
+name: dpi-lint
+description: Find high-DPI bugs in WPF and WinForms code (windows that don't fit at 200%, blurry system-DPI apps, pixels mixed with DIPs).
+branding:
+  icon: monitor
+  color: blue
+inputs:
+  path:
+    description: Folder or file to scan
+    default: .
+  target:
+    description: Screen to check window sizes against, e.g. 1920x1080@200%
+    default: 1920x1080@200%
+  fail-on:
+    description: error, warning, info or none
+    default: error
+  upload-sarif:
+    description: Upload the results to GitHub code scanning (needs security-events write permission)
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 8.0.x
+    - name: Build dpi-lint
+      shell: bash
+      run: dotnet build "$GITHUB_ACTION_PATH/src/DpiLint" -c Release -o "$RUNNER_TEMP/dpi-lint" -nologo -v q
+    - name: Run dpi-lint
+      shell: bash
+      run: |
+        set +e
+        dotnet "$RUNNER_TEMP/dpi-lint/DpiLint.dll" "${{ inputs.path }}" --target "${{ inputs.target }}" --format sarif -o "$RUNNER_TEMP/dpi-lint.sarif" --fail-on none
+        dotnet "$RUNNER_TEMP/dpi-lint/DpiLint.dll" "${{ inputs.path }}" --target "${{ inputs.target }}" --format json --fail-on none > "$RUNNER_TEMP/dpi-lint.json"
+        python3 - "$RUNNER_TEMP/dpi-lint.json" "${{ inputs.path }}" <<'PY'
+        import json, os, sys
+        report = json.load(open(sys.argv[1]))
+        level = {"error": "error", "warning": "warning", "info": "notice"}
+        for f in report["findings"]:
+            path = os.path.normpath(os.path.join(sys.argv[2], f["file"]))
+            msg = f["message"].replace("%", "%25").replace("\n", "%0A")
+            print(f"::{level[f['severity']]} file={path},line={f['line']},col={f['column']},title={f['rule']}::{msg}")
+        PY
+        dotnet "$RUNNER_TEMP/dpi-lint/DpiLint.dll" "${{ inputs.path }}" --target "${{ inputs.target }}" --fail-on "${{ inputs.fail-on }}" > /dev/null
+        echo "exit=$?" >> "$GITHUB_OUTPUT"
+      id: run
+    - name: Upload SARIF
+      if: inputs.upload-sarif == 'true'
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ runner.temp }}/dpi-lint.sarif
+        category: dpi-lint
+    - name: Result
+      shell: bash
+      run: exit ${{ steps.run.outputs.exit }}
