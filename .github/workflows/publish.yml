@@ -1,0 +1,27 @@
+name: publish
+# Pushes to NuGet.org with Trusted Publishing (OIDC), so there is no API key to store.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  nuget:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: dotnet test -c Release
+      - run: dotnet pack src/DpiLint -c Release -o nupkg
+      - uses: NuGet/login@v1
+        id: login
+        with:
+          user: furkiak
+      - run: dotnet nuget push "nupkg/*.nupkg" --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
