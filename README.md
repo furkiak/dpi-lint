@@ -37,7 +37,7 @@ No DPI problems found in 67 files (target 3840x2400 @ 250%).
 dotnet tool install -g dpi-lint
 ```
 
-Needs the .NET 8 SDK or newer, and runs on Windows, Linux and macOS (it only reads files). Until the NuGet package is out, build it from a clone: `dotnet pack src/DpiLint -o nupkg && dotnet tool install -g --add-source nupkg dpi-lint`.
+Needs the .NET 8 SDK or newer, and runs on Windows, Linux and macOS (it only reads files).
 
 ## Usage
 
