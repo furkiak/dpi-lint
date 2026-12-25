@@ -12,7 +12,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>dpi-lint</ToolCommandName>
     <PackageId>dpi-lint</PackageId>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Authors>furkiak</Authors>
     <Description>Finds high-DPI bugs in WPF and WinForms code before your users at 150-250% scale do: windows that can't fit on screen, blurry system-DPI apps, phantom caption buttons, physical pixels mixed with DIPs.</Description>
     <PackageTags>wpf;winforms;dpi;high-dpi;lint;analyzer;sarif;windows</PackageTags>

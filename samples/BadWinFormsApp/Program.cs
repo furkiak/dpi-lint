@@ -11,5 +11,7 @@ namespace BadWinFormsApp
             Application.EnableVisualStyles();
             Application.Run(new MainForm());
         }
+
+        private static float FontPixels(System.Drawing.Font font) => font.SizeInPoints * 96 / 72;
     }
 }

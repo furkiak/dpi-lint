@@ -24,6 +24,11 @@ public sealed class ScannerTests : IDisposable
         <TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF></PropertyGroup></Project>
         """;
 
+    private const string WinFormsLib = """
+        <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>
+        <TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms></PropertyGroup></Project>
+        """;
+
     private static string Window(string attrs) =>
         $"""<Window x:Class="A.B" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" {attrs}><Grid/></Window>""";
 
@@ -88,17 +93,17 @@ public sealed class ScannerTests : IDisposable
     [Fact]
     public void Comments_and_suppressions_are_respected()
     {
-        Write("App/App.csproj", WpfExe);
+        Write("App/App.csproj", WinFormsLib);
         Write("App/A.cs", """
             class A
             {
-                // double s = dpi / 96;
-                /* double t = 96 * x; */
-                double U(double x) => x / 96.0; // dpi-lint-disable-line DPI033
+                // double s = x * 96 / 72;
+                /* double t = x * 72 / 96; */
+                double U(double x) => x * 96.0 / 72; // dpi-lint-disable-line DPI033
                 // dpi-lint-disable DPI033
-                double V(double x) => x * 96;
-                double W(double x) => x / 96d;
-                string S = "1/96";
+                double V(double x) => x * 72 / 96;
+                double W(double x) => x * 96d / 72d;
+                string S = "96/72";
             }
             """);
         var finding = Assert.Single(Scan());
@@ -161,6 +166,118 @@ public sealed class ScannerTests : IDisposable
             }
             """);
         Assert.Equal(["DPI031", "DPI061"], Ids(Scan()).Order().ToArray());
+    }
+
+    [Fact]
+    public void Dividing_a_dpi_value_by_96_is_the_right_way_to_get_a_scale()
+    {
+        Write("App/App.csproj", WinFormsLib);
+        Write("App/A.cs", """
+            class A
+            {
+                double Scale => DeviceDpi / 96.0;
+                int Px(int value) => value * DeviceDpi / 96;
+                float Font(float points) => points * 96 / 72 * _dpiScale;
+                float Green(float light) => light * 96f;
+            }
+            """);
+        Assert.Empty(Scan());
+
+        Write("App/A.cs", "class A { float Px(float points) => points * 96 / 72; }");
+        Assert.Equal(["DPI033"], Ids(Scan()));
+
+        Write("App/App.csproj", WpfExe); // a WPF unit is 1/96 inch, so there it is right
+        Assert.Empty(Scan());
+    }
+
+    [Fact]
+    public void Pixels_that_the_same_method_converts_are_fine()
+    {
+        Write("App/App.csproj", WpfExe);
+        Write("App/Main.xaml.cs", """
+            namespace N
+            {
+                class Main : Window
+                {
+                    void Converts()
+                    {
+                        if (true)
+                        {
+                            var area = System.Windows.Forms.Screen.FromHandle(h).WorkingArea;
+                            Left = area.Left * source.CompositionTarget.TransformFromDevice.M11;
+                        }
+                    }
+
+                    void OnlyAsksWhichMonitor() { var name = System.Windows.Forms.Screen.FromHandle(h).DeviceName; }
+
+                    void Mixes()
+                    {
+                        var area = System.Windows.Forms.Screen.FromHandle(h).WorkingArea;
+                        Left = area.Left + (area.Width - ActualWidth) / 2;
+                    }
+
+                    void Moves() { System.Windows.Forms.Cursor.Position = p; }
+                    public static Point GetCursorPos() { return default; }
+                }
+            }
+            """);
+        var finding = Assert.Single(Scan());
+        Assert.Equal(("DPI030", 18), (finding.Rule.Id, finding.Line));
+    }
+
+    [Fact]
+    public void Mixed_projects_are_checked_in_the_code_behind()
+    {
+        Write("App/App.csproj", WpfExe.Replace("<UseWPF>", "<UseWindowsForms>true</UseWindowsForms><ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode><UseWPF>"));
+        const string Code = "class M { void F() { Left = System.Windows.Forms.Cursor.Position.X; } }";
+        Write("App/Control.cs", Code);
+        Assert.Empty(Scan());
+
+        Write("App/Main.xaml.cs", Code);
+        Assert.EndsWith("Main.xaml.cs", Assert.Single(Scan()).File);
+    }
+
+    [Fact]
+    public void Directory_build_props_sets_the_kind_of_project()
+    {
+        Write("Directory.Build.props", "<Project><PropertyGroup><UseWindowsForms>true</UseWindowsForms></PropertyGroup></Project>");
+        Write("App/App.csproj", """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>WinExe</OutputType></PropertyGroup></Project>""");
+        Assert.Equal(["DPI001"], Ids(Scan()));
+
+        Write("App/App.csproj", """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>WinExe</OutputType><UseWindowsForms>false</UseWindowsForms></PropertyGroup></Project>""");
+        Assert.Empty(Scan());
+    }
+
+    [Fact]
+    public void Test_projects_skip_process_awareness()
+    {
+        Write("T/T.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><UseWindowsForms>true</UseWindowsForms></PropertyGroup>
+            <ItemGroup><PackageReference Include="xunit.v3" /></ItemGroup></Project>
+            """);
+        Assert.Empty(Scan());
+    }
+
+    [Fact]
+    public void GetDeviceCaps_as_a_fallback_is_fine()
+    {
+        Write("App/App.csproj", WpfExe);
+        Write("App/N.cs", """
+            static class N
+            {
+                static int Dpi() { if (New) { GetDpiForMonitor(m, 0, out var x, out _); return x; } return GetDeviceCaps(dc, 88); }
+            }
+            """);
+        Assert.Empty(Scan());
+    }
+
+    [Fact]
+    public void A_comment_above_the_window_does_not_move_the_line_number()
+    {
+        Write("App/App.csproj", WpfExe);
+        Write("App/Main.xaml", "<!--\n  A long comment about this window, longer than a line of it.\n-->\n" + Window("\n  Title=\"x\"\n  MinHeight=\"900\""));
+        var finding = Assert.Single(Scan());
+        Assert.Equal((6, 3), (finding.Line, finding.Column));
     }
 
     [Theory]

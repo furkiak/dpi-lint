@@ -87,9 +87,9 @@ public static class Rules
         "on. Use GetDpiForWindow, VisualTreeHelper.GetDpi (WPF) or Control.DeviceDpi (WinForms).");
 
     public static readonly Rule Hardcoded96 = new("DPI033", Severity.Info,
-        "Hard-coded 96 DPI math",
-        "Multiplying or dividing by 96 assumes a fixed DPI. Take the scale from VisualTreeHelper.GetDpi(visual) " +
-        "(WPF), Control.DeviceDpi (WinForms) or GetDpiForWindow, which follow the monitor the window is on.");
+        "Points to pixels at a fixed 96 DPI",
+        "points * 96 / 72 gives pixels only at 100% scale. Use Control.DeviceDpi / 72, which follows the monitor " +
+        "the window is on. (dpi / 96 is the right way to get a scale and is not reported.)");
 
     public static readonly Rule AutoScaleNone = new("DPI041", Severity.Warning,
         "WinForms form does not scale",

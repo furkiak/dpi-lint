@@ -14,9 +14,8 @@ MainWindow.xaml:6:41  warning  DPI020  GlassFrameThickness="-1" and WS_SYSMENU i
 MainWindow.xaml.cs:13:24  warning  DPI030  System.Windows.Forms.Screen.PrimaryScreen is in physical pixels; WPF coordinates are DIPs.
 MainWindow.xaml.cs:20:13  warning  DPI061  GetCursorPos returns physical pixels; WPF coordinates are DIPs.
 MainWindow.xaml.cs:21:28  info     DPI031  GetDeviceCaps(LOGPIXELSX/Y) returns the system DPI, not the window's monitor DPI.
-MainWindow.xaml.cs:21:73  info     DPI033  Scales by a fixed 96 DPI.
 
-1 error(s), 6 warning(s), 2 info in 2 files (target 1920x1080 @ 200%).
+1 error(s), 6 warning(s), 1 info in 2 files (target 1920x1080 @ 200%).
 ```
 
 ### A real bug it catches
@@ -54,7 +53,7 @@ dpi-lint --rules                          # list the rules
 Suppress a single finding with a comment on the same line or the line above:
 
 ```csharp
-double points = pixels * 72 / 96; // dpi-lint-disable-line DPI033
+float pixels = points * 96 / 72; // dpi-lint-disable-line DPI033
 ```
 ```xml
 <!-- dpi-lint-disable DPI010 -->
@@ -83,13 +82,13 @@ The findings show up as annotations on the pull request and, with `upload-sarif:
 | <a id="dpi010"></a>DPI010 | error | Window `MinWidth`/`MinHeight` larger than the screen at the target scale (in DIPs, taskbar excluded): the window cannot fit and its title bar or buttons get hidden. |
 | <a id="dpi011"></a>DPI011 | warning | Window `Width`/`Height` larger than the screen, and nothing in the project clamps it to `SystemParameters.WorkArea`. |
 | <a id="dpi020"></a>DPI020 | warning | `WindowChrome.GlassFrameThickness = -1` without removing `WS_SYSMENU`: Windows' own caption buttons can show through a custom title bar. |
-| <a id="dpi030"></a>DPI030 | warning | `System.Windows.Forms.Screen` in a WPF app: physical pixels mixed with DIPs. |
+| <a id="dpi030"></a>DPI030 | warning | `Bounds` / `WorkingArea` of a `System.Windows.Forms.Screen` in a WPF app, with no conversion in the same method: physical pixels mixed with DIPs. |
 | <a id="dpi031"></a>DPI031 | info | `GetDeviceCaps(LOGPIXELSX/Y)`: the system DPI, not the DPI of the window's monitor. |
-| <a id="dpi033"></a>DPI033 | info | Hard-coded `* 96` / `/ 96` DPI math. |
+| <a id="dpi033"></a>DPI033 | info | WinForms: `points * 96 / 72`, pixels at a fixed 96 DPI. `dpi / 96` is the right way to get a scale and is not reported. |
 | <a id="dpi041"></a>DPI041 | warning | WinForms `AutoScaleMode.None`: the form does not scale. |
-| <a id="dpi061"></a>DPI061 | warning | `GetCursorPos` / `Cursor.Position` in WPF: physical pixels used as DIPs. |
+| <a id="dpi061"></a>DPI061 | warning | `GetCursorPos` / `Cursor.Position` in WPF, with no conversion in the same method: physical pixels used as DIPs. |
 
-Visual Studio extensions and other plug-ins (projects referencing the VSSDK) and class libraries skip the process-level rules DPI001–DPI004, because the host process decides DPI awareness.
+Visual Studio extensions and other plug-ins (projects referencing the VSSDK) class libraries and test projects skip the process-level rules DPI001–DPI004, because the host process decides DPI awareness.
 
 ### Why 1920x1080 @ 200%?
 
@@ -97,7 +96,7 @@ WPF measures in device-independent pixels (1/96 inch). At 200% a 1080p screen is
 
 ## How it works
 
-`dpi-lint` does not compile your code. It reads `.csproj`/`.vbproj`, `app.manifest`, `app.config`, `.xaml` and `.cs`/`.vb` files with targeted patterns (comments and string literals are ignored), and knows which project each file belongs to. That keeps it fast and dependency-free, and means some findings are heuristics: suppress the ones that don't apply.
+`dpi-lint` does not compile your code. It reads `.csproj`/`.vbproj`, `app.manifest`, `app.config`, `.xaml` and `.cs`/`.vb` files with targeted patterns (comments and string literals are ignored), and knows which project each file belongs to (`UseWPF` and `UseWindowsForms` may also come from `Directory.Build.props`). That keeps it fast and dependency-free, and means some findings are heuristics: suppress the ones that don't apply.
 
 ## Contributing
 

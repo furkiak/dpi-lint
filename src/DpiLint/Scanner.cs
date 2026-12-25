@@ -16,6 +16,9 @@ internal sealed class Project
     /// <summary>A Visual Studio extension (or other plug-in) runs inside its host's process, which owns DPI awareness.</summary>
     public bool IsHosted { get; init; }
 
+    /// <summary>A test project has no windows of its own to keep sharp.</summary>
+    public bool IsTest { get; init; }
+
     public List<string> Files { get; } = [];
 }
 
@@ -41,7 +44,7 @@ public sealed class Scanner
     {
         root = System.IO.Path.GetFullPath(root);
         var files = File.Exists(root) ? [root] : Walk(root).ToList();
-        var projects = files.Where(IsProjectFile).Select(LoadProject).OrderByDescending(p => p.Directory.Length).ToList();
+        var projects = files.Where(IsProjectFile).Select(f => LoadProject(f, root)).OrderByDescending(p => p.Directory.Length).ToList();
         var loose = new List<string>();
 
         foreach (var file in files.Where(f => !IsProjectFile(f)))
@@ -106,21 +109,39 @@ public sealed class Scanner
     private static bool IsProjectFile(string path) =>
         path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".vbproj", StringComparison.OrdinalIgnoreCase);
 
-    private static Project LoadProject(string path)
+    private static Project LoadProject(string path, string root)
     {
         var text = SafeRead(path);
+        var shared = SharedProperties(System.IO.Path.GetDirectoryName(path)!, root);
         bool Has(string pattern) => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase);
+        // The project's own value wins over the one in Directory.Build.props, as in MSBuild.
+        bool Enabled(string property) => Has($@"<{property}>")
+            ? Has($@"<{property}>\s*true")
+            : Regex.IsMatch(shared, $@"<{property}>\s*true", RegexOptions.IgnoreCase);
         return new Project
         {
             Path = path,
             Directory = System.IO.Path.GetDirectoryName(path)!,
             Text = text,
-            IsWpf = Has(@"<UseWPF>\s*true") || Has(@"Include=""PresentationFramework"),
-            IsWinForms = Has(@"<UseWindowsForms>\s*true") || Has(@"Include=""System\.Windows\.Forms"""),
+            IsWpf = Enabled("UseWPF") || Has(@"Include=""PresentationFramework"),
+            IsWinForms = Enabled("UseWindowsForms") || Has(@"Include=""System\.Windows\.Forms"""),
             IsExe = Has(@"<OutputType>\s*WinExe") || Has(@"<OutputType>\s*Exe"),
             IsNetFramework = Has(@"<TargetFrameworkVersion>\s*v4") || Has(@"<TargetFrameworks?>[^<]*\bnet4\d"),
             IsHosted = Has("Microsoft.VSSDK.BuildTools") || Has(@"\.vsixmanifest") || Has("<GeneratePkgDefFile>"),
+            IsTest = Has(@"<IsTestProject>\s*true") || Has(@"Include=""(Microsoft\.NET\.Test\.Sdk|xunit|NUnit|MSTest)"),
         };
+    }
+
+    /// <summary>The nearest Directory.Build.props, from the project's folder up to the scanned folder.</summary>
+    private static string SharedProperties(string dir, string root)
+    {
+        for (var d = dir; d != null && d.StartsWith(root, StringComparison.OrdinalIgnoreCase); d = System.IO.Path.GetDirectoryName(d))
+        {
+            var props = System.IO.Path.Combine(d, "Directory.Build.props");
+            if (File.Exists(props))
+                return StripXmlComments(SafeRead(props));
+        }
+        return "";
     }
 
     private static string SafeRead(string path)
@@ -139,7 +160,7 @@ public sealed class Scanner
 
     private void ScanProject(Project project, List<Finding> findings)
     {
-        if ((project.IsWpf || project.IsWinForms) && project.IsExe && !project.IsHosted)
+        if ((project.IsWpf || project.IsWinForms) && project.IsExe && !project.IsHosted && !project.IsTest)
             CheckProcessAwareness(project, findings);
         ScanSources(project, findings);
     }
@@ -210,8 +231,9 @@ public sealed class Scanner
         }
     }
 
+    /// <summary>Blanks XML comments and keeps offsets, so line numbers stay right.</summary>
     private static string StripXmlComments(string text) =>
-        Regex.Replace(text, "<!--.*?-->", m => new string('\n', m.Value.Count(c => c == '\n')), RegexOptions.Singleline);
+        Regex.Replace(text, "<!--.*?-->", m => Regex.Replace(m.Value, "[^\n]", " "), RegexOptions.Singleline);
 
     // Sources ========================================================================================================
 
@@ -222,9 +244,17 @@ public sealed class Scanner
     private static readonly Regex CaptionMitigation = new(@"WS_SYSMENU|0x00080000|UseAeroCaptionButtons\s*=\s*true", RegexOptions.Compiled);
     private static readonly Regex FormsScreen = new(@"(?<![\w.])(?:System\.Windows\.Forms\.)?Screen\.(?:PrimaryScreen|AllScreens|FromHandle|FromPoint|FromControl|FromRectangle|GetWorkingArea|GetBounds)\b", RegexOptions.Compiled);
     private static readonly Regex DeviceCaps = new(@"GetDeviceCaps\s*\((?:[^()]|\([^()]*\))*?(?:LOGPIXELSX|LOGPIXELSY|,\s*(?:88|90)\s*\))", RegexOptions.Compiled);
-    private static readonly Regex Ninety6 = new(@"(?:[*/]\s*96(?:\.0+)?[dDfFmM]?\b(?!\.\d))|(?:(?<![\w.])96(?:\.0+)?[dDfFmM]?\s*[*/])", RegexOptions.Compiled);
+    // Points to pixels (96 / 72) at a fixed 96 DPI. Dividing a real DPI value by 96 is how a scale is meant to be computed.
+    private static readonly Regex FixedPoints = new(@"\b96(?:\.0+)?[dDfFmM]?\s*/\s*72(?:\.0+)?[dDfFmM]?\b|\b72(?:\.0+)?[dDfFmM]?\s*/\s*96(?:\.0+)?[dDfFmM]?\b", RegexOptions.Compiled);
+    private static readonly Regex MentionsScale = new(@"dpi|scal", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex AutoScaleNone = new(@"AutoScaleMode\s*=\s*(?:System\.Windows\.Forms\.)?AutoScaleMode\.None\b", RegexOptions.Compiled);
-    private static readonly Regex CursorPixels = new(@"\bGetCursorPos\s*\(|(?:System\.Windows\.Forms\.)?Cursor\.Position\b|(?<![\w.])Control\.MousePosition\b", RegexOptions.Compiled);
+    private static readonly Regex CursorPixels = new(@"\bGetCursorPos\s*\(|(?:System\.Windows\.Forms\.)?Cursor\.Position\b(?!\s*=[^=])|(?<![\w.])Control\.MousePosition\b", RegexOptions.Compiled);
+
+    // The code around a pixel value converts it, or passes it to an API that takes pixels.
+    private static readonly Regex HandlesPixels = new(@"TransformToDevice|TransformFromDevice|PointFromScreen|DpiScale[XY]?\b|\bGetDpi\b|GetDpiFor(?:Window|Monitor)|MonitorFromPoint", RegexOptions.Compiled);
+    // Only the coordinates of a Screen are pixels; asking which monitor a window is on is fine.
+    private static readonly Regex ScreenArea = new(@"\.(?:WorkingArea|Bounds)\b|Screen\.Get(?:WorkingArea|Bounds)\b", RegexOptions.Compiled);
+    private static readonly Regex PerMonitorDpi = new(@"GetDpiFor(?:Window|Monitor)", RegexOptions.Compiled);
 
     private void ScanSources(Project project, List<Finding> findings)
     {
@@ -257,23 +287,28 @@ public sealed class Scanner
                     Add(findings, Rules.GlassFrameCaptionButtons, file, text, m.Index,
                         "GlassFrameThickness is set to -1 and WS_SYSMENU is never removed: Windows' caption buttons can show through the title bar.");
 
-            if (wpf && !project.IsWinForms)
+            // In a project that also uses WinForms only the code-behind of a XAML file is certainly WPF.
+            if (wpf && (!project.IsWinForms || file.EndsWith(".xaml.cs", StringComparison.OrdinalIgnoreCase)))
             {
                 foreach (Match m in FormsScreen.Matches(code))
-                    Add(findings, Rules.WinFormsScreenInWpf, file, text, m.Index,
-                        $"{m.Value} is in physical pixels; WPF coordinates are DIPs.");
+                    if (EnclosingMember(code, m.Index) is var member && ScreenArea.IsMatch(member) && !HandlesPixels.IsMatch(member))
+                        Add(findings, Rules.WinFormsScreenInWpf, file, text, m.Index,
+                            $"{m.Value} is in physical pixels; WPF coordinates are DIPs.");
                 foreach (Match m in CursorPixels.Matches(code))
-                    if (!IsDeclaration(code, m.Index))
+                    if (!IsDeclaration(code, m.Index) && !HandlesPixels.IsMatch(EnclosingMember(code, m.Index)))
                         Add(findings, Rules.CursorPixelsInWpf, file, text, m.Index,
                             $"{m.Value.TrimEnd('(', ' ')} returns physical pixels; WPF coordinates are DIPs.");
             }
 
             foreach (Match m in DeviceCaps.Matches(code))
-                Add(findings, Rules.SystemDpiQuery, file, text, m.Index, "GetDeviceCaps(LOGPIXELSX/Y) returns the system DPI, not the window's monitor DPI.");
+                if (!PerMonitorDpi.IsMatch(EnclosingMember(code, m.Index))) // otherwise it is the fallback for old Windows versions
+                    Add(findings, Rules.SystemDpiQuery, file, text, m.Index, "GetDeviceCaps(LOGPIXELSX/Y) returns the system DPI, not the window's monitor DPI.");
 
-            if (!designer)
-                foreach (Match m in Ninety6.Matches(code))
-                    Add(findings, Rules.Hardcoded96, file, text, m.Index, "Scales by a fixed 96 DPI.");
+            // Only WinForms: WPF sizes are 1/96 inch at every scale, so 96 / 72 is right there.
+            if (!designer && project.IsWinForms && !wpf)
+                foreach (Match m in FixedPoints.Matches(code))
+                    if (!MentionsScale.IsMatch(LineAt(code, code.LastIndexOf('\n', m.Index) + 1)))
+                        Add(findings, Rules.Hardcoded96, file, text, m.Index, "Converts between points and pixels at a fixed 96 DPI.");
 
             foreach (Match m in AutoScaleNone.Matches(code))
                 Add(findings, Rules.AutoScaleNone, file, text, m.Index, "AutoScaleMode.None: the form will not scale with DPI.");
@@ -314,11 +349,49 @@ public sealed class Scanner
         }
     }
 
-    /// <summary>True for a P/Invoke declaration ("static extern bool GetCursorPos(...)") rather than a call.</summary>
+    private static readonly Regex DeclarationStart = new(
+        @"^\s*(?:\[[^\]]*\]\s*)*(?:(?:public|private|protected|internal|static|extern|unsafe|partial|new)\s+)+[\w.<>?\[\]]+\s+$", RegexOptions.Compiled);
+
+    /// <summary>True for a method or P/Invoke declaration ("static extern bool GetCursorPos(...)") rather than a call.</summary>
     private static bool IsDeclaration(string code, int index)
     {
         int lineStart = code.LastIndexOf('\n', Math.Max(index - 1, 0)) + 1;
-        return code.AsSpan(lineStart, index - lineStart).Contains("extern ", StringComparison.Ordinal);
+        return DeclarationStart.IsMatch(code[lineStart..index]);
+    }
+
+    private static readonly Regex TypeHeader = new(@"\b(?:class|struct|record|interface|namespace)\s+\w", RegexOptions.Compiled);
+
+    /// <summary>The body of the method or property around <paramref name="index"/>, or its line when there are no braces around it.</summary>
+    private static string EnclosingMember(string code, int index)
+    {
+        int start = -1, depth = 0;
+        for (int i = index - 1; i >= 0; i--)
+        {
+            if (code[i] == '}')
+            {
+                depth++;
+            }
+            else if (code[i] == '{' && depth-- == 0)
+            {
+                depth = 0;
+                int headerStart = code.LastIndexOfAny([';', '{', '}'], Math.Max(i - 1, 0)) + 1;
+                if (headerStart <= i && TypeHeader.IsMatch(code[headerStart..i]))
+                    break;
+                start = i;
+            }
+        }
+        if (start < 0)
+            return LineAt(code, code.LastIndexOf('\n', Math.Max(index - 1, 0)) + 1);
+
+        int end = start;
+        for (depth = 0; end < code.Length; end++)
+        {
+            if (code[end] == '{')
+                depth++;
+            else if (code[end] == '}' && --depth == 0)
+                break;
+        }
+        return code[start..Math.Min(end + 1, code.Length)];
     }
 
     /// <summary>Blanks comments and string contents and keeps offsets, so line numbers stay right.</summary>
