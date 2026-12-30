@@ -26,23 +26,21 @@ runs:
       shell: bash
       run: dotnet build "$GITHUB_ACTION_PATH/src/DpiLint" -c Release -o "$RUNNER_TEMP/dpi-lint" -nologo -v q
     - name: Run dpi-lint
+      id: run
       shell: bash
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        SARIF: ${{ inputs.upload-sarif }}
+        TARGET: ${{ inputs.target }}
       run: |
         set +e
-        dotnet "$RUNNER_TEMP/dpi-lint/DpiLint.dll" "${{ inputs.path }}" --target "${{ inputs.target }}" --format sarif -o "$RUNNER_TEMP/dpi-lint.sarif" --fail-on none
-        dotnet "$RUNNER_TEMP/dpi-lint/DpiLint.dll" "${{ inputs.path }}" --target "${{ inputs.target }}" --format json --fail-on none > "$RUNNER_TEMP/dpi-lint.json"
-        python3 - "$RUNNER_TEMP/dpi-lint.json" "${{ inputs.path }}" <<'PY'
-        import json, os, sys
-        report = json.load(open(sys.argv[1]))
-        level = {"error": "error", "warning": "warning", "info": "notice"}
-        for f in report["findings"]:
-            path = os.path.normpath(os.path.join(sys.argv[2], f["file"]))
-            msg = f["message"].replace("%", "%25").replace("\n", "%0A")
-            print(f"::{level[f['severity']]} file={path},line={f['line']},col={f['column']},title={f['rule']}::{msg}")
-        PY
-        dotnet "$RUNNER_TEMP/dpi-lint/DpiLint.dll" "${{ inputs.path }}" --target "${{ inputs.target }}" --fail-on "${{ inputs.fail-on }}" > /dev/null
+        tool="$RUNNER_TEMP/dpi-lint/DpiLint.dll"
+        if [ "$SARIF" = "true" ]; then
+          dotnet "$tool" "$SCAN_PATH" --target "$TARGET" --format sarif -o "$RUNNER_TEMP/dpi-lint.sarif" --fail-on none
+        fi
+        dotnet "$tool" "$SCAN_PATH" --target "$TARGET" --format github --fail-on "$FAIL_ON"
         echo "exit=$?" >> "$GITHUB_OUTPUT"
-      id: run
     - name: Upload SARIF
       if: inputs.upload-sarif == 'true'
       uses: github/codeql-action/upload-sarif@v3

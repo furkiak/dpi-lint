@@ -44,7 +44,7 @@ Needs the .NET 8 SDK or newer, and runs on Windows, Linux and macOS (it only rea
 dpi-lint                                  # the current folder, recursively
 dpi-lint src/MyApp                        # a folder or a single file
 dpi-lint --target 1366x768@125%           # the screen to check window sizes against
-dpi-lint --format sarif -o dpi.sarif      # SARIF for GitHub code scanning; also json
+dpi-lint --format sarif -o dpi.sarif      # SARIF for GitHub code scanning; also json and github
 dpi-lint --fail-on warning                # exit code 1 on warnings too (default: errors)
 dpi-lint --ignore DPI033,DPI031           # skip rules
 dpi-lint --rules                          # list the rules

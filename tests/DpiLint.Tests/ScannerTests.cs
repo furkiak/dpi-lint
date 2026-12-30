@@ -311,4 +311,45 @@ public sealed class ScannerTests : IDisposable
         Assert.Equal("App/Main.xaml", result.GetProperty("locations")[0].GetProperty("physicalLocation")
             .GetProperty("artifactLocation").GetProperty("uri").GetString());
     }
+
+    /// <summary>GitHub looks a file up from the root of the repository, whatever folder is scanned.</summary>
+    [Theory]
+    [InlineData("src/My App", "json", "\"src/My App/Main.xaml\"")]
+    [InlineData("src/My App/Main.xaml", "json", "\"src/My App/Main.xaml\"")]
+    [InlineData("src/My App", "sarif", "\"src/My%20App/Main.xaml\"")]
+    [InlineData("src/My App", "github", "::error file=src/My App/Main.xaml,line=")]
+    [InlineData("src/My App", "text", "src/My App/Main.xaml:")]
+    [InlineData(".", "json", "\"src/My App/Main.xaml\"")]
+    public void Paths_start_at_the_current_folder(string path, string format, string expected)
+    {
+        Write("src/My App/App.csproj", WpfExe);
+        Write("src/My App/Main.xaml", Window("""MinHeight="900" """));
+        string before = Environment.CurrentDirectory;
+        try
+        {
+            Environment.CurrentDirectory = _dir;
+            var output = new StringWriter();
+            Assert.Equal(1, Program.Run([path, "--format", format], output));
+            Assert.Contains(expected, output.ToString());
+        }
+        finally
+        {
+            Environment.CurrentDirectory = before;
+        }
+    }
+
+    [Fact]
+    public void Paths_start_at_the_scanned_folder_when_it_is_somewhere_else()
+    {
+        Write("src/My App/App.csproj", WpfExe);
+        Write("src/My App/Main.xaml", Window("""MinHeight="900" """));
+        var output = new StringWriter();
+        Program.Run([Path.Combine(_dir, "src"), "--format", "json"], output);
+        Assert.Contains("\"My App/Main.xaml\"", output.ToString());
+    }
+
+    [Fact]
+    public void GitHub_annotations_are_escaped() =>
+        Assert.Equal("::warning file=a%2Cb%3A%25.xaml,line=2,col=3,title=DPI001::50%25 of%0Ait: a, b" + Environment.NewLine,
+            Report.GitHub([new Finding(Rules.WinFormsNotPerMonitor, "/r/a,b:%.xaml", 2, 3, "50% of\nit: a, b")], "/r"));
 }

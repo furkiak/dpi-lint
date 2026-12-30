@@ -12,7 +12,7 @@ public static class Program
 
           path                   Folder, solution folder or single file (default: current folder)
           -t, --target <screen>  Screen to check window sizes against (default: 1920x1080@200%)
-          -f, --format <fmt>     text (default), json or sarif
+          -f, --format <fmt>     text (default), json, sarif or github (annotations on the pull request)
           -o, --output <file>    Write the report to a file instead of the console
               --ignore <ids>     Comma-separated rules to skip, e.g. DPI033,DPI031
               --fail-on <level>  error (default), warning, info or none: the exit code is 1 when a finding
@@ -72,8 +72,8 @@ public static class Program
                     break;
                 case "-f" or "--format":
                     format = Next().ToLowerInvariant();
-                    if (format is not ("text" or "json" or "sarif"))
-                        throw new ArgumentException($"Unknown format '{format}'. Use text, json or sarif.");
+                    if (format is not ("text" or "json" or "sarif" or "github"))
+                        throw new ArgumentException($"Unknown format '{format}'. Use text, json, sarif or github.");
                     break;
                 case "-o" or "--output":
                     output = Next();
@@ -104,12 +104,13 @@ public static class Program
 
         var scanner = new Scanner(target, ignored);
         var findings = scanner.Scan(path);
-        var baseDir = Directory.Exists(path) ? Path.GetFullPath(path) : Path.GetDirectoryName(Path.GetFullPath(path))!;
+        string baseDir = BaseFolder(path);
 
         string report = format switch
         {
             "json" => Report.Json(findings, baseDir, target),
             "sarif" => Report.Sarif(findings, baseDir),
+            "github" => Report.GitHub(findings, baseDir),
             _ => Report.Text(findings, baseDir, target, scanner.FilesScanned, output == null && !Console.IsOutputRedirected && Environment.GetEnvironmentVariable("NO_COLOR") == null),
         };
 
@@ -119,6 +120,18 @@ public static class Program
             stdout.Write(report);
 
         return failOn is { } level && findings.Any(f => f.Rule.Severity >= level) ? 1 : 0;
+    }
+
+    /// <summary>
+    /// Reports name files from the current folder, so that GitHub and editors find them when only a part of a repository is
+    /// scanned. A folder somewhere else is its own start.
+    /// </summary>
+    private static string BaseFolder(string path)
+    {
+        string full = Path.GetFullPath(path), current = Directory.GetCurrentDirectory();
+        string fromCurrent = Path.GetRelativePath(current, full);
+        bool inside = !Path.IsPathRooted(fromCurrent) && fromCurrent != ".." && !fromCurrent.StartsWith(".." + Path.DirectorySeparatorChar);
+        return inside ? current : Directory.Exists(full) ? full : Path.GetDirectoryName(full)!;
     }
 
     public static string Version =>
@@ -184,6 +197,17 @@ internal static class Report
             }),
         }, JsonOptions) + Environment.NewLine;
 
+    /// <summary>Workflow commands: GitHub Actions shows them as annotations on the changed lines.</summary>
+    public static string GitHub(List<Finding> findings, string baseDir) =>
+        string.Concat(findings.Select(f =>
+        {
+            string level = f.Rule.Severity == Severity.Info ? "notice" : f.Rule.Severity.ToString().ToLowerInvariant();
+            string file = Escape(Rel(f.File, baseDir)).Replace(":", "%3A").Replace(",", "%2C");
+            return $"::{level} file={file},line={f.Line},col={f.Column},title={f.Rule.Id}::{Escape(f.Message)}{Environment.NewLine}";
+        }));
+
+    private static string Escape(string text) => text.Replace("%", "%25").Replace("\r", "%0D").Replace("\n", "%0A");
+
     /// <summary>SARIF 2.1.0, for GitHub code scanning and other viewers.</summary>
     public static string Sarif(List<Finding> findings, string baseDir) =>
         JsonSerializer.Serialize(new Dictionary<string, object>
@@ -223,7 +247,7 @@ internal static class Report
                             {
                                 physicalLocation = new
                                 {
-                                    artifactLocation = new { uri = Rel(f.File, baseDir) },
+                                    artifactLocation = new { uri = string.Join('/', Rel(f.File, baseDir).Split('/').Select(Uri.EscapeDataString)) },
                                     region = new { startLine = f.Line, startColumn = f.Column },
                                 },
                             },
